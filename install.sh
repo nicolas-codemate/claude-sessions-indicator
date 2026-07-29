@@ -12,12 +12,24 @@ rm -rf "$TARGET_DIR"
 cp -r "$SOURCE_DIR" "$TARGET_DIR"
 chmod +x "$TARGET_DIR"/*.sh
 
-echo "Installé dans $TARGET_DIR"
+echo "Installed into $TARGET_DIR"
 
 if gnome-extensions info "$UUID" >/dev/null 2>&1; then
   gnome-extensions enable "$UUID"
-  echo "Activée."
-else
-  echo "GNOME Shell ne verra l'extension qu'après une reconnexion de session (limite Wayland)."
-  echo "Déconnecte-toi et reconnecte-toi, puis : gnome-extensions enable $UUID"
+  echo "Enabled."
+  exit 0
 fi
+
+# GNOME Shell only scans the extensions directory when it starts, and on Wayland it cannot
+# restart without ending the session. Listing the uuid now means the next login enables it
+# without a second command.
+current=$(gsettings get org.gnome.shell enabled-extensions 2>/dev/null || echo "[]")
+case "$current" in
+  *"'$UUID'"*) ;;
+  '@as []'|'[]') gsettings set org.gnome.shell enabled-extensions "['$UUID']" ;;
+  \[*\])       gsettings set org.gnome.shell enabled-extensions "${current%]}, '$UUID']" ;;
+  *)            echo "Could not read the enabled-extensions setting; enable it by hand after logging back in." ;;
+esac
+
+echo "GNOME Shell picks up a new extension only when it starts. Log out, log back in, and it"
+echo "will be enabled for you."

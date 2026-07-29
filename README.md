@@ -43,11 +43,8 @@ cd claude-sessions-indicator
 ```
 
 GNOME Shell only picks up a newly installed extension when it starts, and on Wayland it
-cannot be restarted without ending the session. Log out, log back in, then:
-
-```sh
-gnome-extensions enable claude-sessions@codemate.consulting
-```
+cannot be restarted without ending the session. Log out and log back in — the installer has
+already registered the extension, so it comes up enabled.
 
 ## Requirements
 
