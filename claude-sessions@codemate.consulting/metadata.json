@@ -1,0 +1,10 @@
+{
+  "uuid": "claude-sessions@codemate.consulting",
+  "name": "Claude Sessions",
+  "description": "Shows every live Claude Code session and its state in the top bar. Click a session to focus its terminal window.",
+  "shell-version": [
+    "46"
+  ],
+  "version": 21,
+  "url": "https://github.com/nicolas-codemate/claude-sessions-indicator"
+}
