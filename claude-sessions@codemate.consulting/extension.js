@@ -9,7 +9,11 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-const REFRESH_SECONDS = 5;
+// The refresh cadence follows the panel: a session that works or waits can change on its
+// own, so it is polled often; once everything is at rest nothing moves without the user,
+// and the slower beat spares the battery the cost of respawning the collector.
+const REFRESH_ACTIVE_SECONDS = 2;
+const REFRESH_IDLE_SECONDS = 10;
 const FRAME_INTERVAL_MS = 450;
 
 // Two-frame loops per mood. Measured on the rendered 18px icon: the swinging gaze
@@ -53,6 +57,16 @@ function sessionAppearance(session) {
     if (isDormant(session))
         return DORMANT_STATE;
     return STATES[session.state] ?? UNKNOWN_STATE;
+}
+
+// The panel's colour and mood already carry the most demanding state, so the count
+// beside them reads as how many sessions are in that state out of how many live, not a
+// bare total that looked the same whether one of three was working or all three were.
+function panelCount(total, demanding, needsAnswer) {
+    if (!total)
+        return '0';
+    const count = demanding === total ? `${total}` : `${demanding}/${total}`;
+    return needsAnswer ? `? ${count}` : count;
 }
 
 function formatAge(timestamp) {
@@ -127,10 +141,26 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
             }
         });
 
+        this._intervalSeconds = 0;
         this._refresh();
         this._refreshProjects();
         this._readAccent();
-        this._timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, REFRESH_SECONDS, () => {
+        // Starts fast so the first state shows quickly; _render settles the cadence once
+        // it knows whether anything is actually moving.
+        this._applyCadence(REFRESH_ACTIVE_SECONDS);
+    }
+
+    // Rearms the poll only when the cadence actually changes, so a steady state keeps its
+    // one timer rather than tearing it down and rebuilding it every render.
+    _applyCadence(seconds) {
+        if (seconds === this._intervalSeconds)
+            return;
+        this._intervalSeconds = seconds;
+
+        if (this._timeoutId)
+            GLib.Source.remove(this._timeoutId);
+
+        this._timeoutId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
             this._refresh();
             return GLib.SOURCE_CONTINUE;
         });
@@ -167,20 +197,26 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         sessions.sort((a, b) => sessionAppearance(a).rank - sessionAppearance(b).rank);
 
         const worst = sessions.length ? sessionAppearance(sessions[0]) : UNKNOWN_STATE;
-        const attention = sessions.filter(s => sessionAppearance(s).rank === 0).length;
+        // Counted by tone, not by state: `busy`, `running` and a headless `-p` run all
+        // paint the panel the same blue, so the count has to treat them as one group or
+        // it would contradict the colour it sits next to.
+        const demanding = sessions.filter(s => sessionAppearance(s).css === worst.css).length;
+        const needsAnswer = worst.css === STATES.waiting.css;
 
         const tone = sessions.length ? worst.css : 'claude-idle';
         this._baseIcon = sessions.length ? worst.icon : 'sleeping';
         this._icon.gicon = this._gicons[this._baseIcon];
-        this._setPulsing(attention > 0);
-        this._setFrames(FRAMES[this._baseIcon] ?? null);
+        this._setPulsing(needsAnswer);
+        // An animated mood is exactly a session that can change on its own, so the same
+        // signal that drives the legs also picks the poll cadence.
+        const frames = FRAMES[this._baseIcon] ?? null;
+        this._setFrames(frames);
+        this._applyCadence(frames ? REFRESH_ACTIVE_SECONDS : REFRESH_IDLE_SECONDS);
         this._icon.style_class = `claude-panel-icon ${tone}`;
         this._panelLabel.style_class = `claude-panel-label ${tone}`;
         // The question mark lives in the label: drawn into the 16px mascot it is an
         // unreadable speck, as a rendering at real size showed.
-        this._panelLabel.text = sessions.length
-            ? (attention > 0 ? `? ${attention}/${sessions.length}` : `${sessions.length}`)
-            : '0';
+        this._panelLabel.text = panelCount(sessions.length, demanding, needsAnswer);
 
         this.menu.removeAll();
 
