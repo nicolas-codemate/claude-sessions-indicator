@@ -44,6 +44,10 @@ const DORMANT_STATE = {glyph: '○', label: 'en sommeil', css: 'claude-idle', ra
 
 const DORMANT_AFTER_MS = 24 * 60 * 60 * 1000;
 
+// The notification sound says a session stopped working, not which one. Past this delay
+// the question is no longer being asked, so the answer stops being highlighted.
+const JUST_FINISHED_WINDOW_MS = 10 * 60 * 1000;
+
 // A background session keeps its last state on disk once its process is gone, so one
 // blocked weeks ago still reads "blocked". Past a day without an update it stops
 // deserving the panel's attention colour.
@@ -57,6 +61,17 @@ function sessionAppearance(session) {
     if (isDormant(session))
         return DORMANT_STATE;
     return STATES[session.state] ?? UNKNOWN_STATE;
+}
+
+// The states drawn with the working mascot are exactly those where the session advances
+// on its own, so leaving that group is what "it finished" means.
+function isWorking(session) {
+    return sessionAppearance(session).icon === 'working';
+}
+
+// A background session may have no transcript to date, and then only its job state does.
+function lastSeen(session) {
+    return session.lastActivity || session.updatedAt || 0;
 }
 
 // The panel's colour and mood already carry the most demanding state, so the count
@@ -105,6 +120,10 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         this._claudeBin = GLib.build_filenamev([GLib.get_home_dir(), '.local', 'bin', 'claude']);
         this._timeoutId = 0;
         this._cancellable = null;
+        // Only a transition seen between two polls counts, so a reload never highlights
+        // a session that finished hours ago.
+        this._workingSessionIds = new Set();
+        this._justFinished = null;
 
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
 
@@ -138,7 +157,11 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
             if (isOpen) {
                 this._refresh();
                 this._refreshProjects();
+                return;
             }
+            // The menu was the answer to "which one finished?": once seen, nothing left
+            // to point at.
+            this._justFinished = null;
         });
 
         this._intervalSeconds = 0;
@@ -193,10 +216,52 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         });
     }
 
-    _render(sessions, errorMessage) {
-        sessions.sort((a, b) => sessionAppearance(a).rank - sessionAppearance(b).rank);
+    // The last session to leave the working group is the one the notification was about.
+    _trackFinished(sessions) {
+        const now = Date.now();
+        const working = new Set();
+        const stopped = [];
 
-        const worst = sessions.length ? sessionAppearance(sessions[0]) : UNKNOWN_STATE;
+        for (const session of sessions) {
+            if (isWorking(session))
+                working.add(session.id);
+            else if (this._workingSessionIds.has(session.id))
+                stopped.push(session);
+        }
+        this._workingSessionIds = working;
+
+        // Two sessions can stop within the same poll, and then only their own last
+        // activity tells them apart.
+        if (stopped.length) {
+            stopped.sort((a, b) => lastSeen(b) - lastSeen(a));
+            this._justFinished = {id: stopped[0].id, at: now};
+        }
+
+        if (!this._justFinished)
+            return;
+
+        const marked = sessions.find(session => session.id === this._justFinished.id);
+        if (!marked || isWorking(marked) || now - this._justFinished.at > JUST_FINISHED_WINDOW_MS)
+            this._justFinished = null;
+    }
+
+    _render(sessions, errorMessage) {
+        this._trackFinished(sessions);
+
+        // The session that just finished leads whatever its state: it outranks even one
+        // that has been waiting for an answer for an hour, because it is the one being
+        // looked for. Below it, most demanding first, then freshest.
+        const finishedFirst = session => (session.id === this._justFinished?.id ? 0 : 1);
+        sessions.sort((a, b) =>
+            finishedFirst(a) - finishedFirst(b)
+            || sessionAppearance(a).rank - sessionAppearance(b).rank
+            || lastSeen(b) - lastSeen(a));
+
+        // Taken over the whole list, since the first row is the session that just
+        // finished rather than the most demanding one.
+        const worst = sessions.length
+            ? sessions.map(sessionAppearance).reduce((best, other) => (other.rank < best.rank ? other : best))
+            : UNKNOWN_STATE;
         // Counted by tone, not by state: `busy`, `running` and a headless `-p` run all
         // paint the panel the same blue, so the count has to treat them as one group or
         // it would contradict the colour it sits next to.
@@ -394,6 +459,9 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
     _buildRow(session) {
         const state = sessionAppearance(session);
         const item = new PopupMenu.PopupBaseMenuItem();
+        item.add_style_class_name('claude-row');
+        if (session.id === this._justFinished?.id)
+            item.add_style_class_name('claude-row-just-finished');
 
         const column = new St.BoxLayout({vertical: true, x_expand: true});
 
@@ -416,7 +484,7 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
 
         // No glyph for the age: a clock face shrunk to a menu line is a smudge, and
         // "il y a 5 min" needs no label anyway.
-        const activity = session.lastActivity || session.updatedAt;
+        const activity = lastSeen(session);
         if (activity > 0)
             parts.push(formatAge(activity));
 

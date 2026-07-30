@@ -9,6 +9,15 @@
   padding-right: 2px;
 }
 
+/* Every row reserves the stripe's width so that marking one does not shift its text. */
+.claude-row {
+  border-left: 3px solid rgba(0, 0, 0, 0);
+}
+
+.claude-row-just-finished {
+  border-left: 3px solid #3584e4;
+}
+
 .claude-row-glyph {
   padding-right: 8px;
   font-weight: bold;
