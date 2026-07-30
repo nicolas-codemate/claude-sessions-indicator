@@ -17,6 +17,10 @@ demanding session:
 | Working | open eyes | blue | legs stepping |
 | Idle | closed eyes | grey | still |
 
+Beside it, the count says how many sessions are in that state out of how many are live, so
+one session working among three reads `1/3` and three working reads `3`. Sessions waiting on
+an answer take a `?` prefix: `? 2/3`.
+
 Opening it lists every session:
 
 ```
@@ -85,6 +89,10 @@ its own:
 ```sh
 claude-sessions@codemate.consulting/claude-sessions.sh | jq .
 ```
+
+The poll cadence follows the panel: it refreshes every 2 seconds while a session is working
+or waiting on you, and drops to every 10 seconds once everything is at rest — respawning the
+collector on a machine where nothing is changing only costs battery.
 
 A background session keeps its last state on disk after its process dies, so one left waiting
 weeks ago still reports itself as blocked. Past a day without an update it is shown as
