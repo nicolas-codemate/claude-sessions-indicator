@@ -23,13 +23,15 @@ const FRAMES = {
     asking: ['asking', 'askingAlt'],
 };
 
-// Ordered worst-first: the panel reflects the most demanding session.
+// Ordered worst-first: the panel reflects the most demanding session. `row` tints the
+// whole line, and only the states that are waiting on the user carry one: a tint on every
+// row would be wallpaper rather than a signal.
 const STATES = {
     // "waiting" is an interactive session stopped on a question or a permission prompt;
     // "blocked" is its background equivalent. Both are the reason this indicator exists.
-    waiting: {glyph: '●', label: 'attend ta réponse', css: 'claude-attention', rank: 0, icon: 'asking'},
-    blocked: {glyph: '●', label: 'attend ta réponse', css: 'claude-attention', rank: 0, icon: 'asking'},
-    failed: {glyph: '●', label: 'en échec', css: 'claude-failed', rank: 1, icon: 'asking'},
+    waiting: {glyph: '●', label: 'attend ta réponse', css: 'claude-attention', rank: 0, icon: 'asking', row: 'claude-row-attention'},
+    blocked: {glyph: '●', label: 'attend ta réponse', css: 'claude-attention', rank: 0, icon: 'asking', row: 'claude-row-attention'},
+    failed: {glyph: '●', label: 'en échec', css: 'claude-failed', rank: 1, icon: 'asking', row: 'claude-row-failed'},
     busy: {glyph: '◐', label: 'travaille', css: 'claude-busy', rank: 2, icon: 'working'},
     running: {glyph: '◐', label: 'travaille', css: 'claude-busy', rank: 2, icon: 'working'},
     // `claude -p` runs are listed as interactive but report neither status nor state.
@@ -46,7 +48,7 @@ const DORMANT_AFTER_MS = 24 * 60 * 60 * 1000;
 
 // The notification sound says a session stopped working, not which one. Past this delay
 // the question is no longer being asked, so the answer stops being highlighted.
-const JUST_FINISHED_WINDOW_MS = 10 * 60 * 1000;
+const UNREAD_WINDOW_MS = 10 * 60 * 1000;
 
 // A background session keeps its last state on disk once its process is gone, so one
 // blocked weeks ago still reads "blocked". Past a day without an update it stops
@@ -123,7 +125,7 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         // Only a transition seen between two polls counts, so a reload never highlights
         // a session that finished hours ago.
         this._workingSessionIds = new Set();
-        this._justFinished = null;
+        this._unreadFinished = new Map();
 
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
 
@@ -159,9 +161,8 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
                 this._refreshProjects();
                 return;
             }
-            // The menu was the answer to "which one finished?": once seen, nothing left
-            // to point at.
-            this._justFinished = null;
+            // The menu was the answer to "which ones finished?": once seen, they are read.
+            this._unreadFinished.clear();
         });
 
         this._intervalSeconds = 0;
@@ -220,40 +221,33 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
     _trackFinished(sessions) {
         const now = Date.now();
         const working = new Set();
-        const stopped = [];
 
         for (const session of sessions) {
-            if (isWorking(session))
+            if (isWorking(session)) {
                 working.add(session.id);
-            else if (this._workingSessionIds.has(session.id))
-                stopped.push(session);
+                this._unreadFinished.delete(session.id);
+            } else if (this._workingSessionIds.has(session.id)) {
+                this._unreadFinished.set(session.id, now);
+            }
         }
         this._workingSessionIds = working;
 
-        // Two sessions can stop within the same poll, and then only their own last
-        // activity tells them apart.
-        if (stopped.length) {
-            stopped.sort((a, b) => lastSeen(b) - lastSeen(a));
-            this._justFinished = {id: stopped[0].id, at: now};
+        const live = new Set(sessions.map(session => session.id));
+        for (const [id, at] of this._unreadFinished) {
+            if (!live.has(id) || now - at > UNREAD_WINDOW_MS)
+                this._unreadFinished.delete(id);
         }
-
-        if (!this._justFinished)
-            return;
-
-        const marked = sessions.find(session => session.id === this._justFinished.id);
-        if (!marked || isWorking(marked) || now - this._justFinished.at > JUST_FINISHED_WINDOW_MS)
-            this._justFinished = null;
     }
 
     _render(sessions, errorMessage) {
         this._trackFinished(sessions);
 
-        // The session that just finished leads whatever its state: it outranks even one
-        // that has been waiting for an answer for an hour, because it is the one being
-        // looked for. Below it, most demanding first, then freshest.
-        const finishedFirst = session => (session.id === this._justFinished?.id ? 0 : 1);
+        // Unread rows lead whatever their state: after the notification they are what is
+        // being looked for. Among them, and below them, the most demanding state comes
+        // first and the freshest session breaks the tie.
+        const unread = session => (this._unreadFinished.has(session.id) ? 0 : 1);
         sessions.sort((a, b) =>
-            finishedFirst(a) - finishedFirst(b)
+            unread(a) - unread(b)
             || sessionAppearance(a).rank - sessionAppearance(b).rank
             || lastSeen(b) - lastSeen(a));
 
@@ -459,10 +453,12 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
     _buildRow(session) {
         const state = sessionAppearance(session);
         const item = new PopupMenu.PopupBaseMenuItem();
+        if (state.row)
+            item.add_style_class_name(state.row);
 
         const stripe = new St.Widget({style_class: 'claude-row-stripe', y_expand: true});
-        if (session.id === this._justFinished?.id)
-            stripe.add_style_class_name('claude-row-stripe-marked');
+        if (this._unreadFinished.has(session.id))
+            stripe.add_style_class_name('claude-row-stripe-unread');
         item.add_child(stripe);
 
         const column = new St.BoxLayout({vertical: true, x_expand: true});
