@@ -9,13 +9,17 @@
   padding-right: 2px;
 }
 
-/* Every row reserves the stripe's width so that marking one does not shift its text. */
-.claude-row {
-  border-left: 3px solid rgba(0, 0, 0, 0);
+/* A drawn actor rather than a border, because St renders no border on these rows even
+   though it takes their background. Every row carries one, transparent unless marked, so
+   marking a row does not shift its text. */
+.claude-row-stripe {
+  width: 3px;
+  margin-right: 5px;
+  border-radius: 2px;
 }
 
-.claude-row-just-finished {
-  border-left: 3px solid #3584e4;
+.claude-row-stripe-marked {
+  background-color: #3584e4;
 }
 
 .claude-row-glyph {

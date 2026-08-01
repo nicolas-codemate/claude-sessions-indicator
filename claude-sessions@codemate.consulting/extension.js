@@ -459,9 +459,11 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
     _buildRow(session) {
         const state = sessionAppearance(session);
         const item = new PopupMenu.PopupBaseMenuItem();
-        item.add_style_class_name('claude-row');
+
+        const stripe = new St.Widget({style_class: 'claude-row-stripe', y_expand: true});
         if (session.id === this._justFinished?.id)
-            item.add_style_class_name('claude-row-just-finished');
+            stripe.add_style_class_name('claude-row-stripe-marked');
+        item.add_child(stripe);
 
         const column = new St.BoxLayout({vertical: true, x_expand: true});
 
