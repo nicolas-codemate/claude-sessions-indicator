@@ -104,6 +104,31 @@ function shortenPath(path) {
     return path.startsWith(home) ? `~${path.slice(home.length)}` : path;
 }
 
+function rowTitle(session) {
+    return session.title || session.name || session.id.slice(0, 8);
+}
+
+// Only background sessions get their kind spelled out; a terminal one is the default and
+// saying so on every row would just cost width. The age carries no glyph either: a clock
+// face shrunk to a menu line is a smudge, and "il y a 5 min" needs no label anyway.
+function rowDetail(session, state) {
+    const parts = session.kind === 'background' ? [state.label, 'arrière-plan'] : [state.label];
+    const activity = lastSeen(session);
+    if (activity > 0)
+        parts.push(formatAge(activity));
+    if (session.model)
+        parts.push(session.model);
+    return parts.join(' · ');
+}
+
+// What a row is built out of, as opposed to what it currently says. Two lists sharing a
+// shape hold the same actors in the same order, so one can be written over the other
+// instead of replacing it.
+function rowShape(session) {
+    return [session.id, session.kind, session.shellPid, session.branch,
+        session.isWorktree ? session.mainRepo : ''].join(':');
+}
+
 const ClaudeSessionsIndicator = GObject.registerClass(
 class ClaudeSessionsIndicator extends PanelMenu.Button {
     _init(collectorPath, closerPath, projectsPath, accentPath, iconDir) {
@@ -126,6 +151,8 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         // a session that finished hours ago.
         this._workingSessionIds = new Set();
         this._unreadFinished = new Map();
+        this._menuShape = null;
+        this._rows = [];
 
         const box = new St.BoxLayout({style_class: 'panel-status-menu-box'});
 
@@ -277,6 +304,18 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         // unreadable speck, as a rendering at real size showed.
         this._panelLabel.text = panelCount(sessions.length, demanding, needsAnswer);
 
+        // Rebuilding the menu on every poll made it flicker, and collapsed the open
+        // "Nouvelle session" submenu just as it was being used. Only a change in the
+        // list's shape rebuilds it now; a row that merely reads differently is rewritten
+        // where it stands.
+        const shape = errorMessage ?? sessions.map(rowShape).join('|');
+        if (shape === this._menuShape) {
+            sessions.forEach((session, index) => this._refreshRow(this._rows[index], session));
+            return;
+        }
+        this._menuShape = shape;
+        this._rows = [];
+
         this.menu.removeAll();
 
         if (errorMessage)
@@ -284,8 +323,11 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         else if (!sessions.length)
             this.menu.addMenuItem(new PopupMenu.PopupMenuItem('Aucune session Claude', {reactive: false}));
         else
-            for (const session of sessions)
-                this.menu.addMenuItem(this._buildRow(session));
+            for (const session of sessions) {
+                const row = this._buildRow(session);
+                this._rows.push(row);
+                this.menu.addMenuItem(row.item);
+            }
 
         // The footer stays even with no sessions listed: that is exactly when starting
         // one is what you came for.
@@ -406,11 +448,19 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         }
 
         proc.communicate_utf8_async(null, null, (source, result) => {
+            let projects = [];
             try {
                 const [, stdout] = source.communicate_utf8_finish(result);
-                this._recentProjects = JSON.parse(stdout || '[]');
+                projects = JSON.parse(stdout || '[]');
             } catch (error) {
-                this._recentProjects = [];
+                projects = [];
+            }
+
+            // The submenu is only built along with the rest of the menu, so a list that
+            // arrives afterwards has to ask for that rebuild itself.
+            if (JSON.stringify(projects) !== JSON.stringify(this._recentProjects)) {
+                this._recentProjects = projects;
+                this._menuShape = null;
             }
         });
     }
@@ -463,36 +513,27 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
 
         const column = new St.BoxLayout({vertical: true, x_expand: true});
 
-        const heading = new St.BoxLayout({x_expand: true});
-        heading.add_child(new St.Label({
+        const glyph = new St.Label({
             text: state.glyph,
             style_class: `claude-row-glyph ${state.css}`,
             y_align: Clutter.ActorAlign.CENTER,
-        }));
-        heading.add_child(new St.Label({
-            text: session.title || session.name || session.id.slice(0, 8),
+        });
+        const title = new St.Label({
+            text: rowTitle(session),
             style_class: 'claude-row-title',
             y_align: Clutter.ActorAlign.CENTER,
-        }));
+        });
+
+        const heading = new St.BoxLayout({x_expand: true});
+        heading.add_child(glyph);
+        heading.add_child(title);
         column.add_child(heading);
 
-        // Only background sessions get their kind spelled out; a terminal one is the
-        // default and saying so on every row would just cost width.
-        const parts = session.kind === 'background' ? [state.label, 'arrière-plan'] : [state.label];
-
-        // No glyph for the age: a clock face shrunk to a menu line is a smudge, and
-        // "il y a 5 min" needs no label anyway.
-        const activity = lastSeen(session);
-        if (activity > 0)
-            parts.push(formatAge(activity));
-
-        if (session.model)
-            parts.push(session.model);
-
-        column.add_child(new St.Label({
-            text: parts.join(' · '),
+        const detail = new St.Label({
+            text: rowDetail(session, state),
             style_class: 'claude-row-detail',
-        }));
+        });
+        column.add_child(detail);
 
         // One fact per line: a path, a branch and a repository read as three things,
         // not as one sentence.
@@ -516,7 +557,35 @@ class ClaudeSessionsIndicator extends PanelMenu.Button {
         item.add_child(column);
         item.add_child(this._buildActions(session));
         item.connect('activate', () => this._focusSession(session));
-        return item;
+        return {item, stripe, glyph, title, detail, tint: state.row, unread: this._unreadFinished.has(session.id)};
+    }
+
+    // Writes a poll's news into a row already on screen. Only what a session can change
+    // without changing the list's shape is touched: its state, its title, its age.
+    _refreshRow(row, session) {
+        const state = sessionAppearance(session);
+
+        if (row.tint !== state.row) {
+            if (row.tint)
+                row.item.remove_style_class_name(row.tint);
+            if (state.row)
+                row.item.add_style_class_name(state.row);
+            row.tint = state.row;
+        }
+
+        const unread = this._unreadFinished.has(session.id);
+        if (unread !== row.unread) {
+            if (unread)
+                row.stripe.add_style_class_name('claude-row-stripe-unread');
+            else
+                row.stripe.remove_style_class_name('claude-row-stripe-unread');
+            row.unread = unread;
+        }
+
+        row.glyph.text = state.glyph;
+        row.glyph.style_class = `claude-row-glyph ${state.css}`;
+        row.title.text = rowTitle(session);
+        row.detail.text = rowDetail(session, state);
     }
 
     _buildActions(session) {
