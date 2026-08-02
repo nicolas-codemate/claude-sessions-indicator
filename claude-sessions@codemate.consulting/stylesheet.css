@@ -9,6 +9,39 @@
   padding-right: 2px;
 }
 
+/* A drawn actor rather than a border, because St renders no border on these rows even
+   though it takes their background. Every row carries one, transparent unless marked, so
+   marking a row does not shift its text. */
+.claude-row-stripe {
+  width: 4px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+
+.claude-row-stripe-unread {
+  background-color: #3584e4;
+}
+
+/* The tint keeps its own hover shade: losing the colour under the pointer would drop the
+   signal at the moment the row is being read. */
+.claude-row-attention {
+  background-color: rgba(229, 165, 10, 0.2);
+  border-radius: 6px;
+}
+
+.claude-row-attention:hover {
+  background-color: rgba(229, 165, 10, 0.3);
+}
+
+.claude-row-failed {
+  background-color: rgba(224, 27, 36, 0.2);
+  border-radius: 6px;
+}
+
+.claude-row-failed:hover {
+  background-color: rgba(224, 27, 36, 0.3);
+}
+
 .claude-row-glyph {
   padding-right: 8px;
   font-weight: bold;
