@@ -6,6 +6,10 @@ in the top bar, with its state, and one click to jump to its terminal.
 Claude Code can run in several terminals at once, and nothing tells you which one is waiting
 on an answer. This puts that in the panel.
 
+![Two sessions start working, one stops on a question and is tinted amber, the one that finishes takes a blue stripe](docs/states.gif)
+
+The interface is in French.
+
 ## What it shows
 
 The panel carries the mascot in one of three moods, coloured and animated by the most
@@ -31,12 +35,25 @@ Opening it lists every session:
     🌲 worktree of ~/work/app
 ```
 
+A row waiting on you is tinted amber, or red if the session failed; the states that need
+nothing from you stay untinted, since a colour on every row would be wallpaper rather than a
+signal. Every session that stopped working since you last opened the menu also keeps a blue
+stripe, and those unread rows lead the list — after the notification sound, the one that just
+finished is the first thing you read. Opening the menu marks them read, and a stripe expires
+after ten minutes anyway, once the question has gone stale.
+
 Clicking a row focuses its terminal window. Each row also carries actions: closing an
 interactive session and its terminal, or resuming, stopping and deleting a background one.
 Destructive actions arm on the first click and fire on the second.
 
-The footer starts a new session in one of the directories Claude was last used in, or in one
-picked from a folder chooser.
+## Starting a session
+
+![The "Nouvelle session" submenu listing five recent project directories above an "Autre dossier…" entry](docs/new-session.png)
+
+The footer lists the directories Claude Code was most recently used in, newest first; picking
+one opens a terminal there, and a terminal inherits the launcher's directory, so the session
+starts in the right place with no terminal-specific flag. "Autre dossier…" opens a chooser for
+anything not in the list.
 
 ## Install
 
